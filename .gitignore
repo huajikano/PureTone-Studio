@@ -1,0 +1,34 @@
+# Python cache & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+
+# Binary audio & large SoundFonts (downloaded via `python download_soundfonts.py`)
+*.sf2
+*.sf3
+*.sf2.part
+*.wav
+*.mp3
+*.flac
+*.mid
+*.ptproj
+
+soundfonts/*
+!soundfonts/.gitkeep
+exports/*
+!exports/.gitkeep
+projects/*
+!projects/.gitkeep
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
