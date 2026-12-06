@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTabWidget,
     QTextBrowser,
     QVBoxLayout,
@@ -44,6 +45,7 @@ from ..theory import (
     regenerate_accompaniment_only,
     regenerate_melody_only,
 )
+from .ai_studio_panel import AIAutoStudioPanel
 from .chord_editor import ChordEditorPanel
 from .export_dialog import ExportDialog
 from .generator_dialog import GeneratorDialog
@@ -284,71 +286,101 @@ class MainWindow(QMainWindow):
         main_lay.setContentsMargins(0, 0, 0, 0)
         main_lay.setSpacing(0)
 
-        # ---------- Clean Single-Row Top Header (Project Meta + Create + Export) ----------
+        # ---------- Mode Switcher + Clean Single-Row Top Header ----------
         top_bar = QFrame()
         top_bar.setObjectName("TopBar")
         tb = QHBoxLayout(top_bar)
         tb.setContentsMargins(14, 8, 14, 8)
         tb.setSpacing(10)
 
+        self.brand_lbl = QLabel("🎵 清音工坊 · AI 全自动纯音乐工坊")
+        self.brand_lbl.setStyleSheet("font-size: 15px; font-weight: bold; color: #F0F6FC; background: transparent; border: none;")
+        tb.addWidget(self.brand_lbl)
+
+        # Pro-mode metadata controls grouped in a clean container (hidden in Simple AI Mode!)
+        self.pro_meta_bar = QWidget()
+        self.pro_meta_bar.setStyleSheet("background: transparent;")
+        pm = QHBoxLayout(self.pro_meta_bar)
+        pm.setContentsMargins(0, 0, 0, 0)
+        pm.setSpacing(8)
+
         self.title_edit = QLineEdit()
-        self.title_edit.setFixedWidth(220)
+        self.title_edit.setFixedWidth(200)
         self.title_edit.setPlaceholderText("作品标题")
         self.title_edit.textChanged.connect(self._on_meta_changed)
-        tb.addWidget(self.title_edit)
+        pm.addWidget(self.title_edit)
 
-        tb.addWidget(QLabel("速度:"))
+        pm.addWidget(QLabel("速度:"))
         self.bpm_spin = QSpinBox()
         self.bpm_spin.setRange(40, 180)
         self.bpm_spin.setSuffix(" BPM")
-        self.bpm_spin.setFixedWidth(88)
+        self.bpm_spin.setFixedWidth(86)
         self.bpm_spin.valueChanged.connect(self._on_meta_changed)
-        tb.addWidget(self.bpm_spin)
+        pm.addWidget(self.bpm_spin)
 
-        tb.addWidget(QLabel("拍号:"))
+        pm.addWidget(QLabel("拍号:"))
         self.meter_combo = QComboBox()
         self.meter_combo.addItem("4/4", (4, 4))
         self.meter_combo.addItem("3/4", (3, 4))
         self.meter_combo.addItem("6/8", (6, 8))
-        self.meter_combo.setFixedWidth(64)
+        self.meter_combo.setFixedWidth(62)
         self.meter_combo.currentIndexChanged.connect(self._on_meta_changed)
-        tb.addWidget(self.meter_combo)
+        pm.addWidget(self.meter_combo)
 
-        tb.addWidget(QLabel("调性:"))
+        pm.addWidget(QLabel("调性:"))
         self.root_combo = QComboBox()
         for i, nm in enumerate(NOTE_NAMES_ZH):
             self.root_combo.addItem(nm, i)
-        self.root_combo.setFixedWidth(74)
+        self.root_combo.setFixedWidth(72)
         self.root_combo.currentIndexChanged.connect(self._on_meta_changed)
-        tb.addWidget(self.root_combo)
+        pm.addWidget(self.root_combo)
 
         self.scale_combo = QComboBox()
         for k, (lbl, _) in SCALES.items():
             self.scale_combo.addItem(lbl.split("(")[0].strip(), k)
-        self.scale_combo.setFixedWidth(122)
+        self.scale_combo.setFixedWidth(116)
         self.scale_combo.currentIndexChanged.connect(self._on_meta_changed)
-        tb.addWidget(self.scale_combo)
+        pm.addWidget(self.scale_combo)
 
+        btn_gen = QPushButton("✨ 自由创作台")
+        btn_gen.setObjectName("AccentBtn")
+        btn_gen.clicked.connect(self._open_generator)
+        pm.addWidget(btn_gen)
+
+        btn_export = QPushButton("💿 发行级导出")
+        btn_export.setObjectName("SuccessBtn")
+        btn_export.clicked.connect(self._open_export_dialog)
+        pm.addWidget(btn_export)
+
+        tb.addWidget(self.pro_meta_bar)
         tb.addStretch(1)
 
         self.sf2_badge = QLabel("🎻 音色引擎检测中...")
         self.sf2_badge.setStyleSheet("color: #3FB950; font-size: 12px; font-weight: 500; padding: 0 6px;")
         tb.addWidget(self.sf2_badge)
 
-        btn_gen = QPushButton("✨ 自由创作台")
-        btn_gen.setObjectName("AccentBtn")
-        btn_gen.setToolTip("脱离模板限制：自由混搭乐器、选择 4/4·3/4·6/8 拍号并输入任意故事意象！")
-        btn_gen.clicked.connect(self._open_generator)
-        tb.addWidget(btn_gen)
-
-        btn_export = QPushButton("💿 发行级导出")
-        btn_export.setObjectName("SuccessBtn")
-        btn_export.clicked.connect(self._open_export_dialog)
-        tb.addWidget(btn_export)
+        self.btn_mode_switch = QPushButton("🎛️ 切换到专业精细编辑模式")
+        self.btn_mode_switch.setToolTip("在「极简 AI 一键全自动模式」和「专业多轨 DAW 精细编辑模式」之间自由切换")
+        self.btn_mode_switch.clicked.connect(self._toggle_studio_mode)
+        tb.addWidget(self.btn_mode_switch)
 
         main_lay.addWidget(top_bar)
 
-        # ---------- Main Spacious Workspace Splitter ----------
+        # ---------- Dual-Mode Stacked Workspace (Page 0 = Simple AI Auto Mode, Page 1 = Pro DAW) ----------
+        self.mode_stack = QStackedWidget()
+
+        # Page 0: Ultra-Simple 3-Step AI Distillation & Zero-Intervention Auto Mode
+        self.ai_studio = AIAutoStudioPanel(self.engine, self.exports_dir, self.projects_dir)
+        self.ai_studio.open_in_pro_daw.connect(self._open_ai_project_in_pro)
+        self.ai_studio.status_message.connect(lambda m: self.status_bar.showMessage(m))
+        self.mode_stack.addWidget(self.ai_studio)
+
+        # Page 1: Full Pro DAW Workspace (TrackPanel + Tabs + Bottom Transport Dock)
+        pro_page = QWidget()
+        pro_lay = QVBoxLayout(pro_page)
+        pro_lay.setContentsMargins(0, 0, 0, 0)
+        pro_lay.setSpacing(0)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
         self.track_panel = TrackPanel()
@@ -406,7 +438,7 @@ class MainWindow(QMainWindow):
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        main_lay.addWidget(splitter, 1)
+        pro_lay.addWidget(splitter, 1)
 
         # ---------- Modern Bottom Studio Transport & Live Recording Dock ----------
         dock = QFrame()
@@ -487,7 +519,12 @@ class MainWindow(QMainWindow):
         btn_midi_ref.clicked.connect(self._refresh_midi_devices)
         dk.addWidget(btn_midi_ref)
 
-        main_lay.addWidget(dock)
+        pro_lay.addWidget(dock)
+        self.mode_stack.addWidget(pro_page)
+        main_lay.addWidget(self.mode_stack, 1)
+
+        # Default to Simple 3-Step AI Auto Mode (zero clutter!)
+        self._set_studio_mode(pro_mode=False)
 
         # ---------- Status Bar ----------
         self.status_bar = self.statusBar()
@@ -496,7 +533,25 @@ class MainWindow(QMainWindow):
         self.status_pbar.setRange(0, 100)
         self.status_pbar.setVisible(False)
         self.status_bar.addPermanentWidget(self.status_pbar)
-        self.status_bar.showMessage("就绪：已加载坂本龙一新古典示例《冬日雨迹》，点击「▶ 渲染并播放」立即试听！")
+        self.status_bar.showMessage("🤖 极简 AI 全自动模式就绪：拖入任意参考歌曲，即可自动蒸馏 DNA 并一键全自动出歌！")
+
+    def _set_studio_mode(self, pro_mode: bool) -> None:
+        self.mode_stack.setCurrentIndex(1 if pro_mode else 0)
+        self.pro_meta_bar.setVisible(pro_mode)
+        self.brand_lbl.setVisible(not pro_mode)
+        if pro_mode:
+            self.btn_mode_switch.setText("🤖 返回极简 AI 一键模式")
+        else:
+            self.btn_mode_switch.setText("🎛️ 切换到专业精细编辑模式")
+
+    def _toggle_studio_mode(self) -> None:
+        self._set_studio_mode(pro_mode=(self.mode_stack.currentIndex() == 0))
+
+    def _open_ai_project_in_pro(self, proj: Project) -> None:
+        self.current_project_path = None
+        self._bind_project(proj)
+        self._set_studio_mode(pro_mode=True)
+        self.status_bar.showMessage(f"🎛️ 已在专业工作台打开 AI 作品《{proj.title}》，可自由精修任意音符、和弦或混音！")
 
     def _bind_project(self, project: Project) -> None:
         self.engine.stop_playback()
